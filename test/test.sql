@@ -1,11 +1,11 @@
 -- The cases of test/cases.tsv, with the answers of the same functions in C++ (github.com/arabybot/duckdb-arabic).
--- Run by test/run.sh, which reads the last line.
+-- Run by test/run.sh in an empty database. The tables are not temporary: MySQL opens a temporary one only once in a query.
 SET NAMES utf8mb4;
-CREATE TEMPORARY TABLE cases (
+CREATE TABLE cases (
   what VARCHAR(10), written TEXT, more TEXT, expected TEXT
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 LOAD DATA LOCAL INFILE 'test/cases.tsv' INTO TABLE cases CHARACTER SET utf8mb4 FIELDS TERMINATED BY '\t' LINES TERMINATED BY '\n';
-CREATE TEMPORARY TABLE answers AS SELECT *, CASE what
+CREATE TABLE answers AS SELECT *, CASE what
   WHEN 'normalize' THEN arabic_normalize(written)
   WHEN 'strip' THEN arabic_strip_marks(written)
   WHEN 'ascii' THEN arabic_to_ascii_digits(written)
@@ -15,12 +15,12 @@ CREATE TEMPORARY TABLE answers AS SELECT *, CASE what
     IF(arabic_phone_is_mobile(written, more), ' m', ' o')), '-')
   WHEN 'link' THEN arabic_whatsapp_link(written, 'EG', more)
 END AS got FROM cases;
-CREATE TEMPORARY TABLE wrong AS SELECT * FROM answers
+CREATE TABLE wrong AS SELECT * FROM answers
 WHERE NOT got <=> IF(what = 'share' AND expected <> '-', ROUND(expected, 4), expected);
 SELECT what, written, more, expected, got FROM wrong LIMIT 20;
 
 -- By hand
-CREATE TEMPORARY TABLE facts (fact VARCHAR(80), holds BOOLEAN);
+CREATE TABLE facts (fact VARCHAR(80), holds BOOLEAN);
 INSERT INTO facts VALUES
   ('names', arabic_normalize('مُحَمَّـد  أَحْمَد') = arabic_normalize('محمد احمد')),
   ('marks', arabic_strip_marks('الـعَـرَبِيَّة') = 'العربية'),
@@ -53,3 +53,4 @@ SELECT fact AS failed FROM facts WHERE holds IS NOT TRUE;
 SELECT IF((SELECT COUNT(*) FROM wrong) = 0 AND (SELECT COUNT(*) FROM facts WHERE holds IS NOT TRUE) = 0
   AND (SELECT COUNT(*) FROM answers) > 8000 AND (SELECT COUNT(*) FROM answers WHERE what = 'phone' AND got <> '-') > 1500,
   'PASS', 'FAIL') AS result, (SELECT COUNT(*) FROM answers) AS cases, (SELECT COUNT(*) FROM wrong) AS wrong, VERSION() AS version;
+DROP TABLE cases, answers, wrong, facts;

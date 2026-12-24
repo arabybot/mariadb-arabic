@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["mariadb:10.6", "mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mariadb:latest", "mysql:8.4"]
+        image: ["mariadb:10.6", "mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mariadb:latest", "mysql:8.0", "mysql:8.4", "mysql:latest"]
     name: ${{ matrix.image }}
     continue-on-error: ${{ startsWith(matrix.image, 'mysql') }}
     services:
