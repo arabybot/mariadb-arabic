@@ -14,7 +14,6 @@ jobs:
       matrix:
         image: ["mariadb:10.6", "mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mariadb:latest", "mysql:8.0", "mysql:8.4", "mysql:latest"]
     name: ${{ matrix.image }}
-    continue-on-error: ${{ startsWith(matrix.image, 'mysql') }}
     services:
       db:
         image: ${{ matrix.image }}
@@ -34,6 +33,4 @@ jobs:
       - name: arabic.sql is what tools/write_sql.py writes
         run: python3 tools/write_sql.py && git diff --exit-code arabic.sql
       - name: What the server's own collations take for the same
-        if: ${{ startsWith(matrix.image, 'mariadb') && matrix.image != 'mariadb:10.6' }}
-        run: |
-          mysql -h127.0.0.1 -uroot --default-character-set=utf8mb4 -t test -e "SELECT 'أحمد' = 'احمد' COLLATE uca1400_ai_ci AS alef, 'على' = 'علي' COLLATE uca1400_ai_ci AS yeh, 'هبة' = 'هبه' COLLATE uca1400_ai_ci AS teh, 'مُحَمَّد' = 'محمد' COLLATE uca1400_ai_ci AS marks, '٠١٠' = '010' COLLATE uca1400_ai_ci AS digits"
+        run: sh test/collations.sh -h127.0.0.1 -uroot test
