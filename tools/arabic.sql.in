@@ -1,0 +1,284 @@
+-- arabic 1.0.0: Arabic text and phone numbers in MariaDB. https://github.com/arabybot/mariadb-arabic
+-- Run it in the database that shall have the functions:  mariadb my_database < arabic.sql
+-- Everything here is SQL. Nothing is installed on the server. This file is written by tools/write_sql.py.
+
+SET NAMES utf8mb4;
+SET @arabic_sql_mode = @@SESSION.sql_mode, SESSION sql_mode = 'STRICT_ALL_TABLES';
+
+DROP FUNCTION IF EXISTS arabic__shapes;
+DROP FUNCTION IF EXISTS arabic_normalize;
+DROP FUNCTION IF EXISTS arabic_strip_marks;
+DROP FUNCTION IF EXISTS arabic_to_ascii_digits;
+DROP FUNCTION IF EXISTS arabic_from_ascii_digits;
+DROP FUNCTION IF EXISTS arabic_share;
+DROP FUNCTION IF EXISTS arabic__country;
+DROP FUNCTION IF EXISTS arabic__code;
+DROP FUNCTION IF EXISTS arabic__possible;
+DROP FUNCTION IF EXISTS arabic__national;
+DROP FUNCTION IF EXISTS arabic__kind;
+DROP FUNCTION IF EXISTS arabic__phone;
+DROP FUNCTION IF EXISTS arabic_phone;
+DROP FUNCTION IF EXISTS arabic_phone_country;
+DROP FUNCTION IF EXISTS arabic_phone_is_mobile;
+DROP FUNCTION IF EXISTS arabic_whatsapp_link;
+
+DELIMITER $$
+
+-- ---------------------------------------------------------------- text
+
+-- The joined shapes of old programs and PDF files, as the letters they stand for
+CREATE FUNCTION arabic__shapes(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE shapes TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT '<shapes>';
+  DECLARE plain TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT '';
+  DECLARE sign VARCHAR(1) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+  DECLARE at INT DEFAULT 1;
+  DECLARE found INT;
+  WHILE at <= CHAR_LENGTH(written) DO
+    SET sign = SUBSTRING(written, at, 1);
+    SET found = IF(sign REGEXP '[\\x{FB50}-\\x{FDFF}\\x{FE70}-\\x{FEFC}]', LOCATE(CONCAT(';', sign, '='), shapes), 0);
+    SET plain = CONCAT(plain, IF(found = 0, sign, SUBSTRING_INDEX(SUBSTRING(shapes, found + 3, 40), ';', 1)));
+    SET at = at + 1;
+  END WHILE;
+  RETURN plain;
+END $$
+
+-- One spelling of an Arabic text, for matching and for indexes
+CREATE FUNCTION arabic_normalize(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE plain TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT written;
+  IF plain REGEXP '[\\x{FB50}-\\x{FDFF}\\x{FE70}-\\x{FEFC}]' THEN
+    SET plain = arabic__shapes(plain);
+  END IF;
+  -- vowel signs, tatweel, marks of direction
+  SET plain = REGEXP_REPLACE(plain, '[\\x{0610}-\\x{061A}\\x{061C}\\x{0640}\\x{064B}-\\x{065F}\\x{0670}\\x{06D6}-\\x{06DC}\\x{06DF}-\\x{06E4}\\x{06E7}\\x{06E8}\\x{06EA}-\\x{06ED}\\x{08CA}-\\x{08E1}\\x{08E3}-\\x{08FF}\\x{00AD}\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2069}\\x{FEFF}]+', '');
+  -- letters that people write for one another, and the digits
+  SET plain = <normalize>;
+  RETURN TRIM(REGEXP_REPLACE(plain, '[\\x{0009}-\\x{000D}\\x{0020}\\x{0085}\\x{00A0}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]+', ' '));
+END $$
+
+-- The text without vowel signs and tatweel
+CREATE FUNCTION arabic_strip_marks(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN REGEXP_REPLACE(written, '[\\x{0610}-\\x{061A}\\x{0640}\\x{064B}-\\x{065F}\\x{0670}\\x{06D6}-\\x{06DC}\\x{06DF}-\\x{06E4}\\x{06E7}\\x{06E8}\\x{06EA}-\\x{06ED}\\x{08CA}-\\x{08E1}\\x{08E3}-\\x{08FF}]+', '') $$
+
+-- Arabic and Persian digits as 0-9
+CREATE FUNCTION arabic_to_ascii_digits(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN <ascii> $$
+
+-- 0-9 as Arabic digits
+CREATE FUNCTION arabic_from_ascii_digits(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN <arabic> $$
+
+-- How much of the letters is Arabic, 0 to 1
+CREATE FUNCTION arabic_share(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS DOUBLE
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE arabic INT DEFAULT CHAR_LENGTH(REGEXP_REPLACE(written, '[^\\x{0620}-\\x{063F}\\x{0641}-\\x{064A}\\x{066E}\\x{066F}\\x{0671}-\\x{06D3}\\x{06D5}\\x{06EE}\\x{06EF}\\x{06FA}-\\x{06FF}\\x{0750}-\\x{077F}\\x{0870}-\\x{0887}\\x{08A0}-\\x{08C9}\\x{FB50}-\\x{FBB1}\\x{FBD3}-\\x{FD3D}\\x{FD50}-\\x{FDFB}\\x{FE70}-\\x{FEFC}]+', ''));
+  DECLARE other INT DEFAULT CHAR_LENGTH(REGEXP_REPLACE(written, '[^A-Za-z\\x{00C0}-\\x{00D6}\\x{00D8}-\\x{00F6}\\x{00F8}-\\x{02AF}\\x{0370}-\\x{05F4}\\x{0700}-\\x{074F}\\x{0780}-\\x{086F}\\x{0900}-\\x{1FFF}\\x{3041}-\\x{30FF}\\x{3400}-\\x{9FFF}\\x{AC00}-\\x{D7A3}\\x{20000}-\\x{3FFFF}]+', ''));
+  RETURN CAST(arabic AS DOUBLE) / NULLIF(arabic + other, 0);
+END $$
+
+-- ---------------------------------------------------------------- phone numbers
+
+-- EG, 20, +20, 0020, Egypt, مصر -> EG
+CREATE FUNCTION arabic__country(home TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE name TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT REGEXP_REPLACE(LOWER(arabic_normalize(home)), '^(?:\\+|00)(?=[0-9]+$)', '');
+  RETURN CASE
+<names>
+  END;
+END $$
+
+CREATE FUNCTION arabic__code(country CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS VARCHAR(3) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN CASE country
+<code>
+END $$
+
+-- Every number of a length and a beginning that the country has
+CREATE FUNCTION arabic__possible(country CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, digits VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS BOOLEAN
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN digits REGEXP CASE country
+<possible>
+END $$
+
+-- 0100 123 4567 -> 100 123 4567, in the countries where a 0 is dialled before the number
+CREATE FUNCTION arabic__national(country CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, digits VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  IF country IN (<trunk>) AND LEFT(digits, 1) = '0'
+      AND NOT (arabic__possible(country, digits) AND NOT arabic__possible(country, SUBSTRING(digits, 2))) THEN
+    RETURN SUBSTRING(digits, 2);
+  END IF;
+  RETURN digits;
+END $$
+
+-- 1: a mobile, 0: another real number, NULL: no number of this country
+CREATE FUNCTION arabic__kind(country CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, digits VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS BOOLEAN
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  IF digits REGEXP CASE country
+<mobile>
+  END THEN
+    RETURN 1;
+  END IF;
+  IF digits REGEXP CASE country
+<other>
+  END THEN
+    RETURN 0;
+  END IF;
+  RETURN NULL;
+END $$
+
+-- 'EG1+201001234567': the country, whether it is a mobile, the number
+CREATE FUNCTION arabic__phone(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, home TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS VARCHAR(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE line, digits TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+  DECLARE country CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+  DECLARE code VARCHAR(3) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+  DECLARE one, two VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+  DECLARE plus BOOLEAN DEFAULT TRUE;
+  DECLARE kind, kind_two BOOLEAN;
+
+  IF written IS NULL THEN
+    RETURN NULL;
+  END IF;
+  -- One kind of digit, of space and of long dash. A long dash is allowed, but it does not stand between two numbers.
+  SET line = REGEXP_REPLACE(written, '[\\x{061C}\\x{00AD}\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2069}\\x{FEFF}]+', '');
+  SET line = <line>;
+  SET line = REGEXP_REPLACE(line, '[\\x{0009}\\x{000B}-\\x{000D}\\x{0085}\\x{00A0}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]', ' ');
+  SET line = REGEXP_REPLACE(line, '[\\x{2010}-\\x{2015}\\x{2212}]', '~');
+  SET line = REGEXP_REPLACE(line, '^[ \\n]+|[ \\n]+\\z', '');
+
+  -- https://wa.me/2010..., https://api.whatsapp.com/send?phone=2010...
+  SET digits = COALESCE(
+    NULLIF(REGEXP_SUBSTR(line, '(?i)wa\\.me/\\+?[0-9]{7,15}(?![0-9A-Za-z_]|[^\\x{01}-\\x{7F}])'), ''),
+    NULLIF(REGEXP_SUBSTR(line, '(?i)\\?phone=\\+?[0-9]{7,15}(?![0-9A-Za-z_]|[^\\x{01}-\\x{7F}])'), ''),
+    NULLIF(REGEXP_SUBSTR(line, '(?i)&phone=\\+?[0-9]{7,15}(?![0-9A-Za-z_]|[^\\x{01}-\\x{7F}])'), ''));
+
+  IF digits IS NULL THEN
+    SET line = REGEXP_REPLACE(line, '^(?i:tel|whatsapp|sms): *', '');
+    IF line NOT REGEXP '^[0-9 ().+~/\\\\,;|\\n-]*\\z' THEN
+      RETURN NULL; -- letters: this is not a number
+    END IF;
+    IF REGEXP_REPLACE(REGEXP_REPLACE(line, '[/\\\\,;|\\n]| - ', '|'), '[^0-9|]+', '') REGEXP '[0-9]{7,}\\|(?:.*\\|)?[0-9]{7,}' THEN
+      RETURN NULL; -- two numbers in one cell: which one?
+    END IF;
+    SET plus = line REGEXP '^[ (]*\\+';
+  END IF;
+  SET digits = REGEXP_REPLACE(COALESCE(digits, line), '[^0-9]+', '');
+  IF CHAR_LENGTH(digits) NOT BETWEEN 4 AND 18 THEN
+    RETURN NULL;
+  END IF;
+
+  IF home <> '' THEN
+    SET country = arabic__country(home);
+    IF country IS NULL THEN
+      RETURN NULL;
+    END IF;
+    IF NOT plus THEN
+      -- As it is written inside the country, or with the code of the country and without +
+      SET code = arabic__code(country);
+      SET one = arabic__national(country, digits);
+      SET kind = arabic__kind(country, one);
+      IF COALESCE(kind, 0) = 0 AND digits LIKE CONCAT(code, '%') THEN
+        SET two = arabic__national(country, SUBSTRING(digits, CHAR_LENGTH(code) + 1));
+        SET kind_two = arabic__kind(country, two);
+        IF kind_two = 1 OR kind IS NULL THEN
+          SET one = two, kind = kind_two;
+        END IF;
+      END IF;
+      IF kind IS NOT NULL THEN
+        RETURN CONCAT(country, kind, '+', code, one);
+      END IF;
+    END IF;
+  END IF;
+
+  IF NOT plus THEN
+    IF digits NOT LIKE '00%' THEN
+      RETURN NULL;
+    END IF;
+    SET digits = SUBSTRING(digits, 3);
+  END IF;
+  SET country = CASE
+<codes>
+  END;
+  IF country IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SET code = arabic__code(country);
+  SET one = arabic__national(country, SUBSTRING(digits, CHAR_LENGTH(code) + 1));
+  RETURN CONCAT(country, arabic__kind(country, one), '+', code, one);
+END $$
+
+-- A phone number of an Arab country as +201001234567, or NULL
+CREATE FUNCTION arabic_phone(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, home TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN SUBSTRING(arabic__phone(written, home), 4) $$
+
+-- The country of the number: EG
+CREATE FUNCTION arabic_phone_country(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, home TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS CHAR(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN LEFT(arabic__phone(written, home), 2) $$
+
+-- 1: a mobile, 0: a landline or a service, NULL: no real number
+CREATE FUNCTION arabic_phone_is_mobile(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, home TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS BOOLEAN
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+RETURN SUBSTRING(arabic__phone(written, home), 3, 1) = '1' $$
+
+-- The address that opens a WhatsApp chat with the number
+CREATE FUNCTION arabic_whatsapp_link(written TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, home TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, message TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)
+RETURNS TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE link TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT CONCAT('https://wa.me/', SUBSTRING(arabic_phone(written, home), 2));
+  DECLARE sign VARCHAR(1) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+  DECLARE bytes VARCHAR(8);
+  DECLARE at INT DEFAULT 1;
+  IF link IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SET message = REGEXP_REPLACE(message, '^[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z', '');
+  IF message <> '' THEN
+    SET link = CONCAT(link, '?text=');
+    WHILE at <= CHAR_LENGTH(message) DO
+      SET sign = SUBSTRING(message, at, 1);
+      IF sign REGEXP '[A-Za-z0-9_.~-]' THEN
+        SET link = CONCAT(link, sign);
+      ELSE
+        SET bytes = HEX(sign);
+        WHILE bytes <> '' DO
+          SET link = CONCAT(link, '%', LEFT(bytes, 2)), bytes = SUBSTRING(bytes, 3);
+        END WHILE;
+      END IF;
+      SET at = at + 1;
+    END WHILE;
+  END IF;
+  RETURN link;
+END $$
+
+DELIMITER ;
+
+SET SESSION sql_mode = @arabic_sql_mode;
