@@ -1,4 +1,4 @@
-# arabic: Arabic text and phone numbers in MariaDB
+# arabic: Arabic text and phone numbers in MariaDB and MySQL
 
 Customer lists from Arab countries hold the same person several times: `أحمد علي`, `احمد على`, `أحْمَد  علي`. The phone
 numbers next to them are `0100 123 4567`, `٠١٠٠١٢٣٤٥٦٧` and `+20 100 123 4567`. These functions give each of them one form,
@@ -14,14 +14,20 @@ It is one file of stored functions. Nothing is installed on the server, so it al
 
 ## Why a collation is not enough
 
-MariaDB's `uca1400_ai_ci` already ignores vowel signs and tatweel and takes `٠١٠` for `010`. It does not take these for the
-same, and people write them for one another all day (measured on MariaDB 10.11; the test prints it for every version):
+No collation of either server takes `أحمد` for `احمد`. Measured by `test/collations.sh` on MariaDB 10.6, 10.11, 11.4, 11.8 and
+13.1 and on MySQL 8.0, 8.4 and 26.10. A collation gives the same answers on every version that has it:
 
-| Written | Also written | `uca1400_ai_ci` | `arabic_normalize` |
-|---|---|---|---|
-| `أحمد` | `احمد` | different | same |
-| `على` | `علي` | different | same |
-| `هبة` | `هبه` | different | same |
+| Written, also written | `general_ci` | `unicode_ci`, `unicode_520_ci` | `0900_ai_ci`, `uca1400_ai_ci` | `arabic_normalize` |
+|---|---|---|---|---|
+| `أحمد`, `احمد` | different | different | different | same |
+| `على`, `علي` | different | different | different | same |
+| `هبة`, `هبه` | different | different | different | same |
+| `مُحَمَّد`, `محمد` | different | same | same | same |
+| `محـــمد`, `محمد` | different | different | same | same |
+| `٠١٠`, `010` | different | same | same | same |
+
+`utf8mb4_0900_ai_ci` is the default of MySQL 8, `utf8mb4_uca1400_ai_ci` of the newest MariaDB, `utf8mb4_general_ci` of older
+MariaDB versions.
 
 ## Install
 
@@ -30,7 +36,7 @@ git clone https://github.com/arabybot/mariadb-arabic
 mariadb my_database < mariadb-arabic/arabic.sql
 ```
 
-Or open `arabic.sql` in phpMyAdmin under **Import**. The functions live in that database; `uninstall.sql` removes them.
+On MySQL the command is `mysql` instead of `mariadb`. Or open `arabic.sql` in phpMyAdmin under **Import**. The functions live in that database; `uninstall.sql` removes them.
 
 The user needs the right `CREATE ROUTINE`. If the server writes a binary log, it may also ask for
 `log_bin_trust_function_creators = 1` while the file runs. The functions read no table and write none.
@@ -59,7 +65,7 @@ from elsewhere. A correct number is not always one that is in use.
 
 ## An index on the name
 
-MariaDB does not allow stored functions in generated columns. Keep the key in a column of its own, and let two triggers write it:
+Neither server allows stored functions in generated columns. Keep the key in a column of its own, and let two triggers write it:
 
 ```sql
 ALTER TABLE customers ADD name_key VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, ADD KEY (name_key);
@@ -73,7 +79,8 @@ SELECT * FROM customers WHERE name_key = arabic_normalize('احمد على');
 
 ## Tests
 
-`sh test/run.sh -u root an_empty_database` runs more than 8,000 random texts and numbers. Their answers come from
+`sh test/run.sh -u root an_empty_database` runs more than 8,000 random texts and numbers. GitHub runs it on the eight versions
+named above. Their answers come from
 [the same functions in C++](https://github.com/arabybot/duckdb-arabic), which is the extension for DuckDB. There is
 [one for PostgreSQL](https://github.com/arabybot/pg-arabic) too, and all three give the same answers.
 
